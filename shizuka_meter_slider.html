@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>しずかメーター</title>
+
+<style>
+body{
+margin:0;
+font-family:sans-serif;
+background:linear-gradient(135deg,#dbeafe,#fce7f3);
+display:flex;
+justify-content:center;
+align-items:center;
+min-height:100vh;
+color:#334155;
+transition:0.6s;
+}
+
+.container{
+width:92%;
+max-width:720px;
+background:rgba(255,255,255,0.9);
+padding:22px;
+border-radius:30px;
+box-shadow:0 10px 30px rgba(0,0,0,0.15);
+text-align:center;
+}
+
+h1{
+font-size:42px;
+margin-top:0;
+margin-bottom:12px;
+}
+
+.character{
+font-size:120px;
+margin-bottom:6px;
+transition:0.5s;
+line-height:1;
+}
+
+.message{
+font-size:28px;
+font-weight:bold;
+margin-bottom:14px;
+line-height:1.4;
+white-space:nowrap;
+}
+
+ruby rt{
+font-size:0.45em;
+color:#64748b;
+}
+
+.db{
+font-size:48px;
+font-weight:bold;
+margin-bottom:8px;
+}
+
+.small{
+font-size:14px;
+color:#64748b;
+margin-bottom:12px;
+}
+
+.meter{
+width:100%;
+height:38px;
+background:#cbd5e1;
+border-radius:999px;
+overflow:hidden;
+}
+
+.meter-fill{
+height:100%;
+width:0%;
+background:#38bdf8;
+transition:width 1s ease, background 0.8s ease;
+}
+
+.labels{
+display:flex;
+justify-content:space-between;
+font-size:14px;
+margin-top:6px;
+color:#64748b;
+margin-bottom:18px;
+font-weight:bold;
+}
+
+button{
+border:none;
+background:#38bdf8;
+color:white;
+padding:14px 24px;
+font-size:18px;
+border-radius:999px;
+cursor:pointer;
+}
+
+button:disabled{
+background:#94a3b8;
+cursor:default;
+}
+
+.settings{
+margin-top:28px;
+background:#f8fafc;
+padding:18px;
+border-radius:20px;
+font-size:14px;
+line-height:1.7;
+color:#64748b;
+text-align:left;
+}
+
+.settings h2{
+margin-top:0;
+font-size:18px;
+color:#334155;
+}
+
+.settings label{
+display:block;
+margin-bottom:18px;
+font-weight:bold;
+}
+
+.settings input[type=range]{
+width:100%;
+margin-top:6px;
+}
+
+.value{
+color:#0f172a;
+font-size:16px;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>しずかメーター</h1>
+
+<div id="character" class="character">😊</div>
+
+<div id="message" class="message">
+<ruby>集中<rt>しゅうちゅう</rt></ruby>できているよ！ 
+<ruby>静<rt>しず</rt></ruby>かでいいね。
+</div>
+
+<div class="db">
+<span id="dbValue">30</span> dB
+</div>
+
+<div class="small">
+直近 8 秒の平均値で表示中
+</div>
+
+<div class="meter">
+<div id="meterFill" class="meter-fill"></div>
+</div>
+
+<div class="labels">
+<span>しずか</span>
+<span>ざわざわ</span>
+<span>さわがしい</span>
+</div>
+
+<button id="startButton">🎤 マイク開始</button>
+
+<div class="settings">
+
+<h2>しきい値調整</h2>
+
+<label>
+😊 しずか → 😟 ざわざわ：
+<span class="value"><span id="quietValue">65</span>dB</span>
+<input type="range" id="quietSlider" min="40" max="80" value="65">
+</label>
+
+<label>
+😟 ざわざわ → 😠 さわがしい：
+<span class="value"><span id="noisyValue">85</span>dB</span>
+<input type="range" id="noisySlider" min="60" max="100" value="85">
+</label>
+
+<div>
+※教室で使いながら、ちょうどよい値を探してください。
+</div>
+
+</div>
+
+</div>
+
+<script>
+
+const character = document.getElementById("character");
+const message = document.getElementById("message");
+const dbValue = document.getElementById("dbValue");
+const meterFill = document.getElementById("meterFill");
+
+const quietSlider = document.getElementById("quietSlider");
+const noisySlider = document.getElementById("noisySlider");
+
+const quietValue = document.getElementById("quietValue");
+const noisyValue = document.getElementById("noisyValue");
+
+let quietLimit = 65;
+let noisyLimit = 85;
+
+const averageSeconds = 8;
+
+quietSlider.addEventListener("input",()=>{
+quietLimit = Number(quietSlider.value);
+quietValue.textContent = quietLimit;
+});
+
+noisySlider.addEventListener("input",()=>{
+noisyLimit = Number(noisySlider.value);
+noisyValue.textContent = noisyLimit;
+});
+
+let dbHistory = [];
+let smoothDb = 30;
+
+document.getElementById("startButton").addEventListener("click", async ()=>{
+
+try{
+
+const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+
+const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+const analyser = audioContext.createAnalyser();
+
+const microphone = audioContext.createMediaStreamSource(stream);
+
+microphone.connect(analyser);
+
+analyser.fftSize = 2048;
+analyser.smoothingTimeConstant = 0.92;
+
+const dataArray = new Uint8Array(analyser.fftSize);
+
+document.getElementById("startButton").textContent = "🎤 マイク使用中";
+document.getElementById("startButton").disabled = true;
+
+function update(){
+
+analyser.getByteTimeDomainData(dataArray);
+
+let sum = 0;
+
+for(let i=0;i<dataArray.length;i++){
+const x = (dataArray[i]-128)/128;
+sum += x*x;
+}
+
+const rms = Math.sqrt(sum/dataArray.length);
+
+let instantDb = Math.round(
+20 + Math.min(75, Math.max(0, 20*Math.log10(rms + 0.00001)+70))
+);
+
+if(dbHistory.length > 0){
+
+const recentAverage =
+dbHistory.reduce((a,b)=>a+b.db,0) / dbHistory.length;
+
+if(instantDb > recentAverage + 18){
+instantDb = recentAverage + 10;
+}
+
+}
+
+const now = Date.now();
+
+dbHistory.push({
+time:now,
+db:instantDb
+});
+
+dbHistory = dbHistory.filter(
+item => now - item.time <= averageSeconds * 1000
+);
+
+const averageDb =
+dbHistory.reduce((a,b)=>a+b.db,0) / dbHistory.length;
+
+smoothDb = smoothDb + (averageDb - smoothDb) * 0.03;
+
+const displayDb = Math.round(smoothDb);
+
+dbValue.textContent = displayDb;
+
+const percent =
+Math.min(100,
+Math.max(0, ((displayDb-20)/75)*100)
+);
+
+meterFill.style.width = percent + "%";
+
+if(displayDb < quietLimit){
+
+character.textContent = "😊";
+
+message.innerHTML =
+"<ruby>集中<rt>しゅうちゅう</rt></ruby>できているよ！ " +
+"<ruby>静<rt>しず</rt></ruby>かでいいね。";
+
+meterFill.style.background = "#38bdf8";
+
+document.body.style.background =
+"linear-gradient(135deg,#dbeafe,#fce7f3)";
+
+}else if(displayDb < noisyLimit){
+
+character.textContent = "😟";
+
+message.innerHTML =
+"ちょっとざわざわしているよ。";
+
+meterFill.style.background = "#facc15";
+
+document.body.style.background =
+"linear-gradient(135deg,#fef9c3,#fed7aa)";
+
+}else{
+
+character.textContent = "😠";
+
+message.innerHTML =
+"うるさいです。 " +
+"<ruby>落<rt>お</rt></ruby>ち<ruby>着<rt>つ</rt></ruby>きましょう。";
+
+meterFill.style.background = "#ef4444";
+
+document.body.style.background =
+"linear-gradient(135deg,#fecaca,#fdba74)";
+
+}
+
+requestAnimationFrame(update);
+
+}
+
+update();
+
+}catch(e){
+
+alert("マイクの使用を許可してください。");
+
+}
+
+});
+
+</script>
+
+</body>
+</html>
